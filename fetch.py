@@ -1,4 +1,5 @@
-import json, os, time, gzip, urllib.request, urllib.parse, urllib.error
+import json, os, re, time, gzip, urllib.request, urllib.parse, urllib.error
+from html.parser import HTMLParser
 from datetime import datetime, timezone, timedelta
 
 BASE = "https://api.pubg.com/shards/kakao"
@@ -96,6 +97,55 @@ def score(g, last, now):
             "dmg": round(avg["dmg"]), "kill": round(avg["kill"], 2), "ast": round(avg["ast"], 2),
             "win": round(avg["win"] * 100, 1), "top": round(avg["top"] * 100, 1)}
 
+class Board(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.rows, self.cells, self.url, self.title, self.in_a = [], None, "", "", False
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.cells, self.url, self.title = [], "", ""
+        elif tag == "td" and self.cells is not None:
+            self.cells.append("")
+        elif tag == "a" and self.cells is not None:
+            href = dict(attrs).get("href") or ""
+            if "articleId=" in href:
+                self.url, self.in_a = urllib.parse.urljoin("https://bbs-pubg.kakaogames.com/gaia/do/pubg/", href), True
+    def handle_data(self, data):
+        if self.cells:
+            self.cells[-1] += data
+        if self.in_a:
+            self.title += data
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.in_a = False
+        elif tag == "tr":
+            if self.url and self.title.strip() and self.cells:
+                self.rows.append((" ".join(self.cells[0].split()), " ".join(self.title.split()), self.url, self.cells[-1].strip()))
+            self.cells = None
+
+def collect_news(old):
+    found = {x["u"]: x for x in old}
+    today = datetime.now(timezone(timedelta(hours=9)))
+    for board, bbs in (("notice", "PN001"), ("gm", "PN002")):
+        try:
+            url = f"https://bbs-pubg.kakaogames.com/gaia/do/pubg/{board}/list?bbsId={bbs}"
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
+                p = Board()
+                p.feed(r.read().decode("utf-8", "replace"))
+            print(board, "글", len(p.rows), "개")
+            for cat, title, link, date in p.rows:
+                if re.fullmatch(r"\d\d\.\d\d\.\d\d", date):
+                    date = "20" + date.replace(".", "-")
+                elif re.fullmatch(r"\d\d:\d\d", date):
+                    date = today.strftime("%Y-%m-%d")
+                else:
+                    continue
+                cat = cat if cat in ("이벤트", "업데이트", "GM소식") else "공지" if board == "notice" else "GM소식"
+                found[link] = {"c": cat, "t": title, "u": link, "d": date}
+        except Exception as e:
+            print(board, "공지 수집 실패:", type(e).__name__)
+    return sorted(found.values(), key=lambda x: x["d"], reverse=True)[:80]
+
 def main():
     rows = [l.strip().split(",", 1) for l in open("members.txt", encoding="utf-8-sig") if l.strip()]
     names = [r[0].strip() for r in rows]
@@ -105,6 +155,7 @@ def main():
         old = json.load(open("data.json", encoding="utf-8"))
     except (OSError, ValueError):
         old = {}
+    news = collect_news(old.get("news", []))
     if old.get("season") != season:
         old = {}
     seen, records, last = old.get("seen", {}), old.get("records", {}), old.get("last", {})
@@ -131,7 +182,7 @@ def main():
     players = [{"n": n, "a": alias.get(n, ""), **score(list(records.get(i, {}).values()), last.get(i), now)}
                for i, n in members.items()]
     out = {"updated": now.astimezone(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"), "season": season,
-           "players": players, "records": records, "last": last,
+           "players": players, "news": news, "records": records, "last": last,
            "seen": {k: v for k, v in seen.items() if (now - when(v)).days < 20}}
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
