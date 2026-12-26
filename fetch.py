@@ -146,9 +146,10 @@ def collect_news(old):
     return sorted(found.values(), key=lambda x: x["d"], reverse=True)[:80]
 
 def main():
-    rows = [l.strip().split(",", 1) for l in open("members.txt", encoding="utf-8-sig") if l.strip()]
+    rows = [l.strip().split(",", 2) for l in open("members.txt", encoding="utf-8-sig") if l.strip()]
     names = [r[0].strip() for r in rows]
     alias = {r[0].strip(): r[1].strip() for r in rows if len(r) > 1}
+    joined = {r[0].strip(): r[2].strip() for r in rows if len(r) > 2}
     season = next(s["id"] for s in get("/seasons")["data"] if s["attributes"].get("isCurrentSeason"))
     try:
         old = json.load(open("data.json", encoding="utf-8"))
@@ -178,13 +179,17 @@ def main():
         for i, r in rec.items():
             records.setdefault(i, {})[mid] = r
     now = datetime.now(timezone.utc)
-    players = [{"n": n, "a": alias.get(n, ""), **score(list(records.get(i, {}).values()), last.get(i), now)}
-               for i, n in members.items()]
+    ids = {n: i for i, n in members.items()}
+    kst = timezone(timedelta(hours=9))
+    players = [{"n": n, "a": alias.get(n, ""), "join": joined.get(n, ""),
+                "last": when(last[ids[n]]).astimezone(kst).strftime("%Y-%m-%d") if ids.get(n) in last else "",
+                **score(list(records.get(ids.get(n), {}).values()), last.get(ids.get(n)), now)}
+               for n in names]
     out = {"updated": now.astimezone(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"), "season": season,
            "players": players, "news": news, "records": records, "last": last,
            "seen": {k: v for k, v in seen.items() if (now - when(v)).days < 20}}
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"{len(players)}/{len(names)}명 저장")
+    print(f"{len(members)}/{len(names)}명 조회")
 
 main()
