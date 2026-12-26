@@ -69,7 +69,7 @@ def parse(mid, members):
 def when(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
-TIERS = [(3400, "Master", -50), (3000, "Diamond", -44), (2600, "Crystal", -40), (2200, "Platinum", -36),
+TIERS = [(3400, "Master", -50), (2600, "Diamond", -44), (2200, "Platinum", -36),
          (1800, "Gold", -30), (1400, "Silver", -24), (0, "Bronze", -20)]
 
 def score(g, last, now):
@@ -86,13 +86,12 @@ def score(g, last, now):
             rp = 3000 + (rp - 3000) * 0.45
         return max(1000, round(rp - idle * 22))
     def tier(rp):
-        if rp >= 3700 and avg["dmg"] >= 500:
-            return "Survivor", -60
         return next((name, pen) for low, name, pen in TIERS if rp >= low)
     rp = calc(tier(calc(-30))[1])
     name = tier(rp)[0]
-    sub = "" if name in ("Master", "Survivor") else "I" if name == "Bronze" and rp >= 1300 else \
-          ["IV", "III", "II", "I"][max(0, min(3, (rp % 400 - 200) % 400 // 100 if name != "Bronze" else rp // 100 - 10))]
+    low, width = {"Bronze": (1000, 100), "Silver": (1400, 100), "Gold": (1800, 100),
+                  "Platinum": (2200, 100), "Diamond": (2600, 200), "Master": (0, 1)}[name]
+    sub = "" if name == "Master" else ["IV", "III", "II", "I"][max(0, min(3, (rp - low) // width))]
     return {"rp": rp if n else 0, "tier": name if n >= 10 else "", "sub": sub, "games": n,
             "dmg": round(avg["dmg"]), "kill": round(avg["kill"], 2), "ast": round(avg["ast"], 2),
             "win": round(avg["win"] * 100, 1), "top": round(avg["top"] * 100, 1)}
